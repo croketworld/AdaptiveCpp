@@ -1,6 +1,10 @@
 name: Android Cross Compilation
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [ master, dev ]
+  pull_request:
+    branches: [ master, dev ]
 
 env:
   NDK_VERSION: r27d
