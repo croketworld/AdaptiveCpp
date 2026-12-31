@@ -10,6 +10,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "hipSYCL/runtime/vk/vk_hardware_manager.hpp"
+#include "hipSYCL/runtime/vk/vk_profiling.hpp"
 #include "hipSYCL/common/config.hpp"
 #include "hipSYCL/runtime/error.hpp"
 #include "hipSYCL/runtime/vk/vk_allocator.hpp"
@@ -382,13 +383,13 @@ bool vk_hardware_context::has(device_support_aspect aspect) const {
     }
 
     // Verify that device has either KHR or EXT calibrated timestamps extension
-    // that support both clock monotonic & device domains
+    // that support both the host clock & device domains
     std::pair<bool, bool> required_domains(false, false);
 
     // vkTimeDomainKHR is aliased to vkTimeDomainEXT
     auto check_required_domains =
         [&required_domains](vk::TimeDomainEXT &time_domain) {
-          if (time_domain == vk::TimeDomainEXT::eClockMonotonic) {
+          if (time_domain == vk_host_time_domain) {
             required_domains.first = true;
           }
 

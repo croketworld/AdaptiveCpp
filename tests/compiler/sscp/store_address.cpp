@@ -37,7 +37,7 @@ void global_address_store_to_global(sycl::queue q) {
   int **ptr = sycl::malloc_device<int *>(1, q);
   int *target_ptr = sycl::malloc_device<int>(2, q);
 
-  // CHECK: [[TARGET:0x[0-9a-fA-F]+]]
+  // CHECK: [[TARGET:(0x)?[0-9a-fA-F]+]]
   std::cout << target_ptr + 1 << std::endl;
 
   q.submit([&](sycl::handler &cgh) {

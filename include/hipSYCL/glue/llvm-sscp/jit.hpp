@@ -351,11 +351,7 @@ inline rt::result compile(compiler::LLVMToBackendTranslator *translator,
           failure_dump_directory,
           "failed_ir_" + std::to_string(failure_index) + ".bc");
       
-      std::ofstream out{filename.c_str(), std::ios::trunc|std::ios::binary};
-      if(out.is_open()) {
-        const std::string& failed_ir = translator->getFailedIR();
-        out.write(failed_ir.c_str(), failed_ir.size());
-      }
+      common::filesystem::atomic_write(filename, translator->getFailedIR());
 
       ++failure_index;
     }

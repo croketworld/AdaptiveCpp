@@ -1,16 +1,28 @@
 import lit.formats
 import os
 import platform
+import sys
 
 config.name = 'AdaptiveCpp Plugin'
-config.test_format = lit.formats.ShTest()
+# On Windows, tests must use lit's internal shell since there might be no
+# POSIX shell, and Windows cannot execute the acpp Python script directly.
+is_windows = platform.system().lower() == 'windows'
+if is_windows:
+  config.test_format = lit.formats.ShTest(execute_external=False)
+else:
+  config.test_format = lit.formats.ShTest()
 
 config.suffixes = ['.c', '.cpp', '.cc']
 
 config.test_source_root = os.path.dirname(__file__)
 config.test_exec_root = os.path.join(config.my_obj_root)
 
-config.substitutions.append(('%acpp', config.acpp_compiler))
+acpp_command = config.acpp_compiler
+if is_windows:
+  acpp_command = '"{}" "{}"'.format(sys.executable, config.acpp_compiler)
+  if "LOCALAPPDATA" in os.environ:
+    config.environment["LOCALAPPDATA"] = os.environ["LOCALAPPDATA"]
+config.substitutions.append(('%acpp', acpp_command))
 
 system = platform.system().lower()
 if system == 'darwin':

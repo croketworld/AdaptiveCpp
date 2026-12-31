@@ -35,6 +35,40 @@ struct vk_staging_allocation {
   vk_alloc_info *dst;
 };
 
+// Describes a potentially strided 3D region in memory. Staging buffers store
+// the rows of such regions tightly packed.
+struct vk_host_copy_region {
+  vk_host_copy_region() = default;
+  // Constructs a contiguous region
+  vk_host_copy_region(unsigned char *p, std::size_t num_bytes)
+      : ptr{p}, row_size{num_bytes}, num_rows{1}, num_slices{1} {}
+
+  std::size_t num_bytes() const { return row_size * num_rows * num_slices; }
+
+  bool is_contiguous() const {
+    return (num_rows <= 1 || row_pitch == row_size) &&
+           (num_slices <= 1 || slice_pitch == row_size * num_rows);
+  }
+
+  // Invokes f(offset in packed representation, pointer to row) for each row
+  template <class F> void for_each_row(F &&f) const {
+    std::size_t packed_offset = 0;
+    for (std::size_t slice = 0; slice < num_slices; ++slice) {
+      for (std::size_t row = 0; row < num_rows; ++row) {
+        f(packed_offset, ptr + slice * slice_pitch + row * row_pitch);
+        packed_offset += row_size;
+      }
+    }
+  }
+
+  unsigned char *ptr = nullptr;
+  std::size_t row_size = 0;
+  std::size_t num_rows = 0;
+  std::size_t num_slices = 0;
+  std::size_t row_pitch = 0;
+  std::size_t slice_pitch = 0;
+};
+
 // Maps command signal value to any temporary memory allocations
 // that need freed asynchronously when it completes
 struct vk_staging_allocation_map {
@@ -72,9 +106,9 @@ public:
   void *get_native_type() const override;
   vk_hardware_context *get_dev_ctx() { return _dev_ctx; }
   uint64_t get_semaphore_counter_value() const {
-    return _semaphore.getCounterValue();
+    return _semaphore->getCounterValue();
   }
-  vk::Semaphore get_semaphore() { return _semaphore; }
+  vk::Semaphore get_semaphore() { return **_semaphore; }
 
   result query_status(inorder_queue_status &status) override;
 
@@ -101,11 +135,10 @@ private:
 
   vk_staging_allocation setup_staging_buffers(vk_alloc_info *src_alloc_info,
                                               vk_alloc_info *dst_alloc_info,
-                                              std::size_t size,
-                                              vk::DeviceAddress src_ptr);
+                                              const vk_host_copy_region &src);
 
-  void cleanup_staging_buffers(vk_staging_allocation temp_allocs, std::size_t size,
-                               vk::DeviceAddress dst_ptr);
+  void cleanup_staging_buffers(vk_staging_allocation temp_allocs,
+                               const vk_host_copy_region &dst);
 
   // Members for tracking backend device
   vk_hardware_manager *_hw_manager;
@@ -118,11 +151,18 @@ private:
   std::unique_ptr<vk::raii::CommandPool> _cmd_pool;
   vk::raii::CommandBuffers _cmd_bufs; // Owns the RAII lifetime
   std::vector<vk::CommandBuffer> _available_cmd_bufs;
+  struct vk_wait_dependency {
+    sycl::ext::acpp::vk_event_native_handle handle;
+    // The event (co-)owns the semaphore, unless it belongs to the application
+    std::shared_ptr<dag_node_event> event;
+  };
   struct vk_executing_cmd_buf {
     vk::CommandBuffer cmd_buf;
     // Keeps the query pools referenced by the command-buffer alive until
     // it has completed execution
     std::optional<vk_async_profiling> profiling;
+    // Keeps the semaphores that the command-buffer waits on alive
+    std::vector<vk_wait_dependency> wait_deps;
   };
   std::map<uint64_t, vk_executing_cmd_buf> _executing_cmd_bufs; // ordered map
 
@@ -135,10 +175,12 @@ private:
 
   // Members for command synchronization
   uint64_t _timeline_value = 0;
-  vk::raii::Semaphore _semaphore;
+  // Shared with objects that can outlive the queue, such as events and kernel
+  // descriptors, and that need to wait for work submitted by this queue.
+  std::shared_ptr<vk::raii::Semaphore> _semaphore;
   // Timeline values of other queues, or of semaphores imported from the
   // application, that the next submission has to wait on
-  std::vector<sycl::ext::acpp::vk_event_native_handle> _wait_deps;
+  std::vector<vk_wait_dependency> _wait_deps;
   worker_thread _host_worker;
   mutable std::mutex _mutex;
 

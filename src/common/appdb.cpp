@@ -115,16 +115,11 @@ appdb::appdb(const std::string& db_path)
 : _db_path{db_path}, _lock{0}, _was_modified{false} {
 
   if(filesystem::exists(db_path)) {
-    std::ifstream file{_db_path, std::ios::in | std::ios::binary | std::ios::ate};
-    if (!file.is_open())
+    std::string file_data;
+    if (!filesystem::read_file(_db_path, file_data))
       return;
-    std::streamsize file_size = file.tellg();
-    
-    file.seekg(0, std::ios::beg);
 
-    std::vector<uint8_t> file_content;
-    file_content.resize(file_size);
-    file.read(reinterpret_cast<char *>(file_content.data()), file_size);
+    std::vector<uint8_t> file_content(file_data.begin(), file_data.end());
 
     _data = msgpack::unpack<appdb_data>(file_content);
   }

@@ -20,6 +20,11 @@
 #include <llvm/IR/Module.h>
 #include <llvm/IR/PassManager.h>
 #include <llvm/IR/Instructions.h>
+#if LLVM_VERSION_MAJOR >= 17
+#include <llvm/TargetParser/Triple.h>
+#else
+#include <llvm/ADT/Triple.h>
+#endif
 
 namespace hipsycl {
 namespace compiler {
@@ -107,6 +112,16 @@ void replaceGVsWithDynamicLocalMemory(llvm::Module &M,
   }
 }
 
+// ABI tags do not exist in the MSVC ABI, so there we cannot tell whether an extern
+// declaration was marked as __shared__. However, arrays of unknown size can only be
+// dynamic local memory if they are used in device code.
+bool mightBeUntaggedDynamicLocalMemory(const llvm::Module& M, const llvm::GlobalVariable& GV) {
+  if (!llvm::Triple(M.getTargetTriple()).isWindowsMSVCEnvironment())
+    return false;
+  auto *ArrayT = llvm::dyn_cast<llvm::ArrayType>(GV.getValueType());
+  return ArrayT && ArrayT->getNumElements() == 0;
+}
+
 } // namespace
 
 ExternDynamicLocalMemoryPass::ExternDynamicLocalMemoryPass(unsigned LocalMemAddressSpace,
@@ -115,17 +130,27 @@ ExternDynamicLocalMemoryPass::ExternDynamicLocalMemoryPass(unsigned LocalMemAddr
 
 llvm::PreservedAnalyses ExternDynamicLocalMemoryPass::run(llvm::Module& M, llvm::ModuleAnalysisManager& MAM) {
   llvm::SmallVector<llvm::GlobalVariable*> GVs;
+  llvm::SmallVector<llvm::GlobalVariable*> UntaggedGVs;
 
   for (auto &GV : M.globals()) {
-    if (GV.getLinkage() == llvm::GlobalValue::ExternalLinkage && GV.isDeclaration() &&
-        GV.getName().contains(LocalMemoryABITag)) {
-      GVs.push_back(&GV);
+    if (GV.getLinkage() == llvm::GlobalValue::ExternalLinkage && GV.isDeclaration()) {
+      if (GV.getName().contains(LocalMemoryABITag))
+        GVs.push_back(&GV);
+      else if (mightBeUntaggedDynamicLocalMemory(M, GV))
+        UntaggedGVs.push_back(&GV);
     }
   }
 
   if(IsDevice) {
+   GVs.append(UntaggedGVs.begin(), UntaggedGVs.end());
    replaceGVsWithDynamicLocalMemory(M, GVs, LocalMemAS);
   } else {
+    // These could also be regular host variables that are defined in another
+    // translation unit. Weak references work in both cases.
+    for(auto& GV : UntaggedGVs) {
+      GV->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
+      GV->setDSOLocal(false);
+    }
     for(auto& GV : GVs) {
       GV->setLinkage(llvm::GlobalValue::InternalLinkage);
       GV->setInitializer(llvm::UndefValue::get(GV->getValueType()));

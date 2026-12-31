@@ -12,19 +12,22 @@
 
 #include "../inorder_queue_event.hpp"
 #include "hipSYCL/runtime/vk/vk_native_objects.hpp"
-#include <vulkan/vulkan.hpp>
+#include <memory>
+#include <vulkan/vulkan_raii.hpp>
 
 namespace hipsycl {
 namespace rt {
 
-class vk_queue;
+class vk_hardware_context;
 
 class vk_node_event : public inorder_queue_event<vk::Semaphore>,
                       public vk_native_event_provider {
 public:
   using backend_event_type = vk::Semaphore;
 
-  vk_node_event(vk_queue *queue, uint64_t val);
+  // Does not keep a reference to the queue, because the event can outlive it
+  vk_node_event(vk_hardware_context *dev_ctx, device_id dev,
+                std::shared_ptr<vk::raii::Semaphore> semaphore, uint64_t val);
 
   bool is_complete() const override;
   void wait() override;
@@ -39,7 +42,9 @@ public:
   get_native_event_handle() const override;
 
 private:
-  vk_queue *_queue;
+  vk_hardware_context *_dev_ctx;
+  device_id _dev;
+  std::shared_ptr<vk::raii::Semaphore> _semaphore;
   uint64_t _signal_val; // Timeline value of semaphore when submission complete
 };
 

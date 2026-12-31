@@ -11,6 +11,7 @@ jobs:
     name: Windows AdaptiveCpp LLVM ${{ matrix.clang_version }}, CUDA
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         clang_version: ['19', '20']
         base_compiler: ['19']
@@ -115,6 +116,7 @@ jobs:
           -DLLVM_TOOL_BUGPOINT_BUILD=OFF `
           -DOPENMP_ENABLE_LIBOMPTARGET=OFF `
           -DLLVM_INCLUDE_TESTS=OFF `
+          -DLLVM_INSTALL_UTILS=ON `
           -DCMAKE_C_COMPILER_LAUNCHER=sccache `
           -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
 
@@ -144,10 +146,11 @@ jobs:
         cd $env:GITHUB_WORKSPACE/build/tests-cpu
         .\sycl_tests.exe
     - name: build generic SSCP tests
+      id: build-sscp
       run: |
         md $env:GITHUB_WORKSPACE/build/tests-sscp
         cd $env:GITHUB_WORKSPACE/build/tests-sscp
-        cmake -GNinja -DACPP_TARGETS="generic" `
+        cmake -GNinja -DACPP_TARGETS="generic" -DWITH_PCUDA_TESTS=ON `
           -DCMAKE_BUILD_TYPE=Release `
           -DAdaptiveCpp_DIR="$env:GITHUB_WORKSPACE/install/lib/cmake/AdaptiveCpp" `
           "$env:GITHUB_WORKSPACE/AdaptiveCpp/tests" `
@@ -162,6 +165,7 @@ jobs:
         $env:ACPP_DEBUG_LEVEL=3
         .\sycl_tests.exe
     - name: run multi-instance tests
+      if: ${{ !cancelled() && steps.build-sscp.outcome == 'success' }}
       run: |
         cd $env:GITHUB_WORKSPACE/build/tests-sscp
         # Both with an empty and an already populated JIT cache
@@ -169,6 +173,7 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         .\multi_instance_tests.exe
     - name: build and run PCUDA kernel launch tests
+      if: ${{ !cancelled() && steps.build-sscp.outcome == 'success' }}
       run: |
         cd $env:GITHUB_WORKSPACE/build/tests-sscp
         foreach ($test in @("chevron_launch", "kernel_launch")) {
@@ -179,6 +184,52 @@ jobs:
           echo $output
           if ($output -contains "0" -or -not ($output -contains "1")) { exit 1 }
         }
+    - name: run runtime tests
+      if: ${{ !cancelled() && steps.build-sscp.outcome == 'success' }}
+      run: |
+        cd $env:GITHUB_WORKSPACE/build/tests-sscp
+        .\rt_tests.exe
+    - name: run PCUDA tests
+      if: ${{ !cancelled() && steps.build-sscp.outcome == 'success' }}
+      run: |
+        cd $env:GITHUB_WORKSPACE/build/tests-sscp
+        .\pcuda_tests.exe
+    - name: run compiler tests
+      if: ${{ !cancelled() && steps.build-sscp.outcome == 'success' }}
+      run: |
+        python -m pip install lit
+        # Prefer the sanitizer runtime of our clang over the one from Visual Studio
+        $asan = Get-ChildItem $env:GITHUB_WORKSPACE/install/lib/clang -Recurse -Filter clang_rt.asan_dynamic-x86_64.dll | Select-Object -First 1
+        if (-not $asan) { throw "ASan runtime not found" }
+        $env:PATH = "$($asan.DirectoryName);$env:PATH"
+        where.exe clang_rt.asan_dynamic-x86_64.dll
+        cd $env:GITHUB_WORKSPACE/build/tests-sscp
+        lit -v compiler/cbs compiler/sscp compiler/reflection compiler/pcuda compiler/stdpar
+    - name: run from paths with non-ASCII characters
+      if: ${{ !cancelled() && steps.build-sscp.outcome == 'success' }}
+      run: |
+        # Characters both inside and outside of the usual Windows code pages
+        $root = "$env:GITHUB_WORKSPACE\path ñ 日本"
+        md "$root\app", "$root\data"
+        Copy-Item $env:GITHUB_WORKSPACE\build\tests-sscp\multi_instance_tests.exe "$root\app"
+        Copy-Item $env:GITHUB_WORKSPACE\build\tests-sscp\rt_tests.exe "$root\app"
+        # Move, so that the original installation cannot be used by accident
+        Move-Item $env:GITHUB_WORKSPACE\install "$root\install"
+        $env:PATH = "$root\install\bin;$env:PATH"
+        $env:LOCALAPPDATA = "$root\data"
+        cd "$root\app"
+        $result = 0
+        foreach ($test in @("multi_instance_tests", "multi_instance_tests", "rt_tests")) {
+          # argv[0] must not contain the path, since it uses the active code page
+          cmd /c "$test.exe"
+          if ($LASTEXITCODE -ne 0) { $result = $LASTEXITCODE }
+        }
+        if (-not (Get-ChildItem "$root\data" -Recurse -Filter *.dll)) {
+          echo "JIT cache was not created in the expected location"
+          $result = 1
+        }
+        Move-Item "$root\install" $env:GITHUB_WORKSPACE\install
+        exit $result
     - uses: actions/upload-artifact@v7
       if: github.event_name == 'push'
       with:

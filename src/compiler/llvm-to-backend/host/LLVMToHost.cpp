@@ -180,8 +180,11 @@ bool LLVMToHostTranslator::toBackendFlavor(llvm::Module &M, PassHandler &PH) {
   // no symbols need to be exported to other TUs, ever.
   for(auto& GV : M.globals()) {
     if (GV.isConstant() && GV.hasInitializer() &&
-        !llvmutils::starts_with(GV.getName(), "__acpp_cbs"))
+        !llvmutils::starts_with(GV.getName(), "__acpp_cbs")) {
       GV.setLinkage(llvm::GlobalValue::LinkageTypes::InternalLinkage);
+      // COMDATs only make sense for symbols that are visible to the linker
+      GV.setComdat(nullptr);
+    }
   }
 
   if(auto* Barrier = M.getFunction("__acpp_cbs_barrier")) {

@@ -472,14 +472,9 @@ hcf_object_id hcf_cache::register_hcf_object(const common::hcf_container &obj) {
     
     out_filename += "hipsycl_object_"+std::to_string(id)+".hcf";
 
-    std::ofstream out_file(out_filename.c_str(), std::ios::binary);
-    if(!out_file.is_open()) {
+    if(!common::filesystem::atomic_write(out_filename, obj.serialize())) {
       HIPSYCL_DEBUG_ERROR << "Could not open file " << out_filename
                           << " for writing." << std::endl;
-
-    } else {
-      std::string hcf_data = obj.serialize();
-      out_file.write(hcf_data.c_str(), hcf_data.size());
     }
   }
 
@@ -633,19 +628,12 @@ bool kernel_cache::persistent_cache_lookup(code_object_id id_of_binary,
   if(!filename_lookup_succeeded)
     return false;
 
-  std::ifstream file{filename, std::ios::in | std::ios::binary | std::ios::ate};
-  
-  if(!file.is_open())
+  if(!common::filesystem::read_file(filename, out))
     return false;
 
   HIPSYCL_DEBUG_INFO << "kernel_cache: Persistent cache hit for id "
                      << kernel_configuration::to_string(id_of_binary)
                      << " in file " << filename << std::endl;
-
-  std::streamsize file_size = file.tellg();
-  file.seekg(0, std::ios::beg);
-  out.resize(file_size);
-  file.read(out.data(), file_size);
   
   return true;
 }

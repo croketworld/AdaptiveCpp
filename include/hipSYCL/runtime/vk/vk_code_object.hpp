@@ -15,6 +15,8 @@
 #include "hipSYCL/runtime/code_object_invoker.hpp"
 #include "hipSYCL/runtime/kernel_cache.hpp"
 
+#include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 
@@ -64,8 +66,9 @@ public:
 
   vk::DescriptorSet get_descriptor_set() const { return _desc_set; }
 
-  void set_completion_val(vk::Semaphore semaphore, uint64_t v) {
-    _semaphore = semaphore;
+  void set_completion_val(std::shared_ptr<vk::raii::Semaphore> semaphore,
+                          uint64_t v) {
+    _semaphore = std::move(semaphore);
     _completion_val = v;
   }
 
@@ -91,7 +94,7 @@ private:
   vk::raii::DeviceMemory _dev_mem{nullptr};
   vk::raii::DescriptorSet _desc_set{nullptr};
 
-  vk::Semaphore _semaphore{nullptr};
+  std::shared_ptr<vk::raii::Semaphore> _semaphore;
   uint64_t _completion_val{0};
 };
 
@@ -169,6 +172,9 @@ public:
     return _uniform_args;
   }
   vk_kernel_uniform_descriptors &create_kernel_descriptors();
+  // Must be held while creating pipelines, and from creating descriptors until
+  // set_completion_val() has been called on them.
+  std::mutex &get_mutex() const { return _mutex; }
 
   size_t get_push_constants_size() const;
   void set_reqd_wg_size(unsigned x, unsigned y, unsigned z);
@@ -182,6 +188,7 @@ public:
   static constexpr uint32_t MAX_INSTANCES = 10;
 
 private:
+  mutable std::mutex _mutex;
   vk_executable_object *_exe_obj;
   std::string _name;
   std::unordered_map<rt::range<3>, vk_kernel_pipeline_sp, rt::range_hash>

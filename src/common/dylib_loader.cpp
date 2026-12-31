@@ -9,6 +9,7 @@
  */
 // SPDX-License-Identifier: BSD-2-Clause
 #include "hipSYCL/common/dylib_loader.hpp"
+#include "hipSYCL/common/filesystem.hpp"
 
 #include <cassert>
 #include <string>
@@ -80,10 +81,11 @@ void *load_library(const std::string &filename, std::string &message) {
     }
   }
 #else
-  if (HMODULE handle = LoadLibraryExA(filename.c_str(), nullptr,
+  const std::wstring native_filename = filesystem::to_native_path(filename);
+  if (HMODULE handle = LoadLibraryExW(native_filename.c_str(), nullptr,
                                       LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)) {
     return static_cast<void *>(handle);
-  } else if (HMODULE handle = LoadLibraryA(filename.c_str())) {
+  } else if (HMODULE handle = LoadLibraryW(native_filename.c_str())) {
     return static_cast<void *>(handle);
   } else {
     DWORD errorCode = GetLastError();

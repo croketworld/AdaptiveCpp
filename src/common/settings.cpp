@@ -13,7 +13,7 @@
 #include "hipSYCL/common/settings.hpp"
 
 #include <string>
-#include <fstream>
+#include <sstream>
 
 namespace hipsycl {
 namespace common::settings {
@@ -21,9 +21,10 @@ namespace common::settings {
 namespace {
 
 std::unordered_map<std::string, std::string> parse_config_file(const std::string& filename){
-  std::ifstream file{filename};
+  std::string content;
   std::unordered_map<std::string, std::string> result;
-  if(file.is_open()) {
+  if(common::filesystem::read_file(filename, content)) {
+    std::istringstream file{content};
     std::string line;
     while (std::getline(file, line)) {
       auto equal_pos = line.find("=");

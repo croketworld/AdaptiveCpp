@@ -657,8 +657,18 @@ void LLVMToBackendTranslator::specializeKernelArgument(const std::string &Kernel
 }
 
 void LLVMToBackendTranslator::specializeFunctionCalls(
-    const std::string &FuncName, const std::vector<std::string> &ReplacementCalls,
+    const std::string &HostFuncName, const std::vector<std::string> &HostReplacementCalls,
     bool OverrideOnlyUndefined) {
+
+  std::string FuncName = HostFuncName;
+  std::vector<std::string> ReplacementCalls = HostReplacementCalls;
+#ifdef _MSC_VER
+  // These are names of host functions, but TargetSeparationPass replaces
+  // characters in the names of device functions.
+  replaceInvalidMSABICharsInSymbolName(FuncName);
+  for(auto& FName : ReplacementCalls)
+    replaceInvalidMSABICharsInSymbolName(FName);
+#endif
 
   for(const auto& FName : ReplacementCalls) {
     this->FunctionCallSpecializationOutliningEntrypoints.push_back(FName);

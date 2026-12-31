@@ -1,3 +1,4 @@
+// UNSUPPORTED: system-windows
 // RUN: %acpp %s --acpp-targets=generic -std=c++17 -O2 -I%S/../../../include \
 // RUN:   -D_GLIBCXX_USE_TBB_PAR_BACKEND=0 -o %t
 // RUN: %t

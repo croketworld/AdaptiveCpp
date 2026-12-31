@@ -124,6 +124,18 @@ llvm::CallInst *createBarrier(llvm::Instruction *InsertBefore, SplitterAnnotatio
   return llvm::CallInst::Create(F, "", llvmutils::makeInsertionPoint(InsertBefore));
 }
 
+// llvm::InlineFunction() does not check this, but inlining such a function is
+// invalid because va_start would then refer to the arguments of the caller.
+static bool usesVAStart(const llvm::Function &F) {
+  if (!F.isVarArg())
+    return false;
+  for (const auto &BB : F)
+    for (const auto &I : BB)
+      if (llvm::isa<llvm::VAStartInst>(&I))
+        return true;
+  return false;
+}
+
 bool checkedInlineFunction(llvm::CallBase *CI, llvm::StringRef PassPrefix, int NoInlineDebugLevel) {
   if (CI->getCalledFunction()->isIntrinsic() ||
       CI->getCalledFunction()->getName() == BarrierIntrinsicName)
@@ -134,7 +146,9 @@ bool checkedInlineFunction(llvm::CallBase *CI, llvm::StringRef PassPrefix, int N
 
   llvm::InlineFunctionInfo IFI;
 
-  llvm::InlineResult ILR = llvm::InlineFunction(*CI, IFI);
+  llvm::InlineResult ILR = usesVAStart(*CI->getCalledFunction())
+                               ? llvm::InlineResult::failure("function uses va_start")
+                               : llvm::InlineFunction(*CI, IFI);
   if (!ILR.isSuccess()) {
     HIPSYCL_DEBUG_STREAM(NoInlineDebugLevel, (NoInlineDebugLevel >= HIPSYCL_DEBUG_LEVEL_INFO
                                                   ? HIPSYCL_DEBUG_PREFIX_INFO

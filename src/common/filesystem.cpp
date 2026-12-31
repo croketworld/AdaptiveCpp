@@ -20,6 +20,10 @@
 #include <memory>
 #include <random>
 #include <cassert>
+#include <cstdlib>
+#include <string>
+#include <utility>
+#include <vector>
 #include <system_error>
 
 #ifndef _WIN32
@@ -55,78 +59,137 @@ inline T random_number() {
 }
 
 
+#ifdef _WIN32
+std::wstring to_native_path(const std::string& path) {
+  if(path.empty())
+    return {};
+
+  UINT code_page = CP_UTF8;
+  DWORD flags = MB_ERR_INVALID_CHARS;
+  int size = MultiByteToWideChar(code_page, flags, path.data(),
+                                 static_cast<int>(path.size()), nullptr, 0);
+  if(size <= 0) {
+    // Not valid UTF-8, so assume active code page
+    code_page = CP_ACP;
+    flags = 0;
+    size = MultiByteToWideChar(code_page, flags, path.data(),
+                               static_cast<int>(path.size()), nullptr, 0);
+    if(size <= 0)
+      return {};
+  }
+
+  std::wstring result(size, L'\0');
+  MultiByteToWideChar(code_page, flags, path.data(),
+                      static_cast<int>(path.size()), result.data(), size);
+  return result;
+}
+
+std::string from_native_path(const std::wstring& path) {
+  if(path.empty())
+    return {};
+
+  int size = WideCharToMultiByte(CP_UTF8, 0, path.data(),
+                                 static_cast<int>(path.size()), nullptr, 0,
+                                 nullptr, nullptr);
+  if(size <= 0)
+    return {};
+
+  std::string result(size, '\0');
+  WideCharToMultiByte(CP_UTF8, 0, path.data(), static_cast<int>(path.size()),
+                      result.data(), size, nullptr, nullptr);
+  return result;
+}
+#endif
+
+namespace {
+
+fs::path make_path(const std::string& p) {
+#ifdef _WIN32
+  return fs::path{to_native_path(p)};
+#else
+  return fs::path{p};
+#endif
+}
+
+std::string to_string(const fs::path& p) {
+#ifdef _WIN32
+  return from_native_path(p.wstring());
+#else
+  return p.string();
+#endif
+}
+
+#ifdef _WIN32
+fs::path get_module_path(HMODULE handle) {
+  std::vector<wchar_t> path_buffer(MAX_PATH);
+  for(;;) {
+    const DWORD size = static_cast<DWORD>(path_buffer.size());
+    const DWORD copied = GetModuleFileNameW(handle, path_buffer.data(), size);
+    if(copied == 0)
+      return {};
+    // If the buffer is too small, the path is truncated to the buffer size
+    if(copied < size)
+      return fs::path{std::wstring{path_buffer.data(), copied}};
+    path_buffer.resize(path_buffer.size() * 2);
+  }
+}
+#endif
+
+}
+
 std::string get_lib_directory() {
 
-  std::vector<fs::path> paths;
+  fs::path lib_path;
 #ifndef _WIN32
   Dl_info info;
   if (dladdr(reinterpret_cast<void*>(&get_install_directory), &info)) {
-    auto lib_path = fs::path{info.dli_fname}.parent_path();
-    paths.emplace_back(lib_path);
+    lib_path = fs::path{info.dli_fname}.parent_path();
   }
-  
 #else
   std::string library_name = HIPSYCL_COMMON_LIBRARY_NAME;
   if(HMODULE handle = GetModuleHandleA(library_name.c_str()))
-  {
-    std::vector<char> path_buffer(MAX_PATH);
-    if(GetModuleFileNameA(handle, path_buffer.data(), path_buffer.size()))
-    {
-      auto lib_path = fs::path{path_buffer.data()}.parent_path();
-      paths.emplace_back(lib_path);
-    }
-  }
-  
+    lib_path = get_module_path(handle).parent_path();
 #endif
-  if(paths.empty() || !fs::is_directory(paths.back())) {
+  if(lib_path.empty() || !fs::is_directory(lib_path)) {
     return join_path(HIPSYCL_INSTALL_PREFIX, "lib");
   }
-  return paths.back().string();
+  return to_string(lib_path);
 }
 
 std::string get_install_directory() {
-  auto lib_path = fs::path{get_lib_directory()};
+  auto lib_path = make_path(get_lib_directory());
   if(lib_path.has_parent_path())
-    return lib_path.parent_path().string();
-  return lib_path.string();
+    return to_string(lib_path.parent_path());
+  return to_string(lib_path);
 }
 
 
 std::string get_this_executable_path(std::string* filename,
                                     std::string* directory) {
-  auto get_path = []() -> std::string{
+  auto get_path = []() -> fs::path {
 #ifndef _WIN32
     char result[PATH_MAX];
     ssize_t num_read = readlink("/proc/self/exe", result, PATH_MAX);
     if (num_read >= 0 && num_read <= PATH_MAX - 1) {
       result[num_read] = '\0';
-      return std::string{result};
+      return fs::path{result};
     }
-    return std::string{};
+    return {};
 #else
-    std::vector<char> path_buff;
-    DWORD copied = 0;
-    do {
-      path_buff.resize(path_buff.size() + MAX_PATH);
-      copied = GetModuleFileNameA(0, path_buff.data(), path_buff.size());
-    } while (copied >= path_buff.size());
-
-    path_buff.resize(copied);
-
-    return std::string{path_buff.begin(), path_buff.end()};
+    return get_module_path(nullptr);
 #endif
   };
 
-  std::string path = get_path();
+  fs::path path = get_path();
   if(filename)
-    *filename = path.empty() ? "" : fs::path{path}.filename().string();
+    *filename = to_string(path.filename());
   if(directory)
-    *directory = path.empty() ? "" : fs::path{path}.parent_path().string();
-  return path;
+    *directory = to_string(path.parent_path());
+  return to_string(path);
 }
 
 std::string join_path(const std::string& base, const std::string& extra) {
-  return (fs::path(base) / extra).string();
+  return to_string(make_path(base) / make_path(extra));
 }
 
 std::string
@@ -140,11 +203,11 @@ join_path(const std::string &base,
 }
 
 std::vector<std::string> list_regular_files(const std::string& directory, std::error_code &EC) {
-  fs::path p{directory};
+  fs::path p = make_path(directory);
   std::vector<std::string> result;
   for(const fs::directory_entry& entry : fs::directory_iterator(p, EC)) {
     if(fs::is_regular_file(entry.status())) {
-      result.push_back(entry.path().string());
+      result.push_back(to_string(entry.path()));
     }
   }
   return result;
@@ -157,26 +220,47 @@ std::vector<std::string> list_regular_files(const std::string& directory,
   auto all_files = list_regular_files(directory, EC);
   std::vector<std::string> result;
   for(const auto& f : all_files) {
-    if(fs::path(f).extension().string() == extension)
+    if(to_string(make_path(f).extension()) == extension)
       result.push_back(f);
   }
   return result;
 }
 
 ACPP_COMMON_EXPORT std::string filename(const std::string& path) {
-  return fs::path{path}.filename().string();
+  return to_string(make_path(path).filename());
 }
 
 bool exists(const std::string& path) {
-  return fs::exists(path);
+  return fs::exists(make_path(path));
 }
 
 std::string absolute(const std::string& path) {
-  return fs::absolute(path).string();
+  return to_string(fs::absolute(make_path(path)));
+}
+
+bool read_file(const std::string& filename, std::string& out) {
+  std::ifstream file{make_path(filename),
+                     std::ios::in | std::ios::binary | std::ios::ate};
+  if(!file.is_open())
+    return false;
+
+  const std::streamsize file_size = file.tellg();
+  if(file_size < 0)
+    return false;
+  file.seekg(0, std::ios::beg);
+
+  std::string content;
+  content.resize(static_cast<std::size_t>(file_size));
+  file.read(content.data(), file_size);
+  if(file.gcount() != file_size)
+    return false;
+
+  out = std::move(content);
+  return true;
 }
 
 bool atomic_write(const std::string &filename, const std::string &data) {
-  fs::path p{filename};
+  fs::path p = make_path(filename);
 
   std::string temp_file = std::to_string(random_number<std::size_t>())+".tmp";
   fs::path tmp_path = p.parent_path() / temp_file;
@@ -208,7 +292,7 @@ bool atomic_write(const std::string &filename, const std::string &data) {
 
 bool remove(const std::string &filename) {
   try {
-    return fs::remove(filename);
+    return fs::remove(make_path(filename));
   } catch (const fs::filesystem_error &err) {}
   return false;
 }
@@ -241,8 +325,8 @@ persistent_storage::persistent_storage() {
       return true;
     }
 #else
-    if (const char* lad = std::getenv("LOCALAPPDATA")) {
-      home_out = lad;
+    if (const wchar_t* lad = _wgetenv(L"LOCALAPPDATA")) {
+      home_out = from_native_path(lad);
       subdirectory = "acpp";
       return true;
     }
@@ -253,20 +337,20 @@ persistent_storage::persistent_storage() {
   if(!settings::try_retrieve_settings_variable("appdb_dir", _base_dir)) {
     std::string home, subdirectory;
     if (get_home(home, subdirectory)) {
-      _base_dir = (fs::path{home} / subdirectory).string();
+      _base_dir = join_path(home, subdirectory);
     } else {
-      _base_dir = (fs::current_path() / ".acpp").string();
+      _base_dir = to_string(fs::current_path() / ".acpp");
     }
   }
 
   std::string app_path = get_this_executable_path();
   _this_app_dir = generate_app_dir(app_path);
 
-   _jit_cache_dir = (fs::path{_this_app_dir} / "jit-cache").string();
+   _jit_cache_dir = join_path(_this_app_dir, "jit-cache");
 
-  fs::create_directories(_base_dir);
-  fs::create_directories(_this_app_dir);
-  fs::create_directories(_jit_cache_dir);
+  fs::create_directories(make_path(_base_dir));
+  fs::create_directories(make_path(_this_app_dir));
+  fs::create_directories(make_path(_jit_cache_dir));
 
   _this_app_db = std::make_unique<db::appdb>(generate_appdb_path(app_path));
 }
@@ -274,14 +358,14 @@ persistent_storage::persistent_storage() {
 std::string persistent_storage::generate_app_dir(const std::string& app_path) const {
   std::string app_subdirectory = "global";
   if(!app_path.empty()) {
-    std::string app_filename = fs::path{app_path}.filename().string();
+    std::string app_filename = filename(app_path);
 
     stable_running_hash h;
     h(app_path.data(), app_path.size());
     app_subdirectory = app_filename + "-" + std::to_string(h.get_current_hash());
   }
 
-  return (fs::path{_base_dir} / "apps" / app_subdirectory).string();
+  return join_path(_base_dir, std::vector<std::string>{"apps", app_subdirectory});
 }
 
 std::string persistent_storage::generate_app_db_filename() const {

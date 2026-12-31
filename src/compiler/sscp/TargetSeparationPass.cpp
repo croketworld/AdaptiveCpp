@@ -217,6 +217,17 @@ void replaceInvalidMSABICharsInSymbolNames(llvm::Module &M) {
 }
 #endif
 
+#ifdef _WIN32
+// Device code is only linked by the JIT compiler, where COMDATs have no
+// purpose. With the MSVC ABI they are harmful: The symbol that gives the COMDAT
+// its name can be renamed or, if it is an alias (e.g. for vtables), be removed,
+// both of which lead to errors when linking or generating code.
+void removeComdats(llvm::Module &M) {
+  for(auto& GO : M.global_objects())
+    GO.setComdat(nullptr);
+}
+#endif
+
 void removeModuleFlag(llvm::Module& M, llvm::StringRef Name) {
   llvm::SmallVector<llvm::Module::ModuleFlagEntry, 8> Flags;
   M.getModuleFlagsMetadata(Flags);
@@ -345,6 +356,7 @@ std::unique_ptr<llvm::Module> generateDeviceIR(llvm::Module &M,
 #ifdef _WIN32
   // Remove MSVC host linker directives from generic device IR
   removeLinkerOptionsByPrefixes(*DeviceModule, {"/"});
+  removeComdats(*DeviceModule);
 #endif
 
   llvm::SmallSet<llvm::Function *, 16> AcppNoInlineFunctions;

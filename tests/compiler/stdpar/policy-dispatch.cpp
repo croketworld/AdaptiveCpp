@@ -1,3 +1,4 @@
+// UNSUPPORTED: system-windows
 // RUN: %acpp %s --acpp-targets=generic -O0 -std=c++17 -fsyntax-only \
 // RUN:   -I%S/../../../include/hipSYCL/std/stdpar -I%S/../../../include \
 // RUN:   -Wno-deprecated-declarations -Wno-format-security \

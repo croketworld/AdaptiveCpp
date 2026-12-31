@@ -197,4 +197,45 @@ BOOST_AUTO_TEST_CASE_TEMPLATE(explicit_buffer_copy_two_accessors_d2d,
     });
 }
 
+// A single row is contiguous, but can still be located anywhere in the buffer
+BOOST_AUTO_TEST_CASE(explicit_buffer_copy_single_row) {
+#ifndef HIPSYCL_TEST_NO_3D_COPIES
+  namespace s = sycl;
+  const s::range<3> buf_size{4, 5, 6};
+  const s::range<3> row_size{1, 1, 3};
+  const s::id<3> offset{2, 3, 1};
+  const size_t linear_offset = (2 * 5 + 3) * 6 + 1;
+
+  std::vector<int> data(buf_size.size());
+  for (size_t i = 0; i < data.size(); ++i)
+    data[i] = static_cast<int>(i);
+  const std::vector<int> initial_data = data;
+
+  std::vector<int> row(row_size.size(), -1);
+  const std::vector<int> new_row{1000, 1001, 1002};
+  {
+    s::queue queue;
+    s::buffer<int, 3> buf{data.data(), buf_size};
+    queue.submit([&](s::handler &cgh) {
+      auto acc =
+          buf.get_access<s::access::mode::read>(cgh, row_size, offset);
+      cgh.copy(acc, row.data());
+    }).wait();
+    queue.submit([&](s::handler &cgh) {
+      auto acc =
+          buf.get_access<s::access::mode::write>(cgh, row_size, offset);
+      cgh.copy(new_row.data(), acc);
+    }).wait();
+  }
+  for (size_t i = 0; i < row.size(); ++i)
+    BOOST_CHECK_EQUAL(row[i], initial_data[linear_offset + i]);
+  for (size_t i = 0; i < data.size(); ++i) {
+    if (i >= linear_offset && i < linear_offset + new_row.size())
+      BOOST_CHECK_EQUAL(data[i], new_row[i - linear_offset]);
+    else
+      BOOST_CHECK_EQUAL(data[i], initial_data[i]);
+  }
+#endif
+}
+
 BOOST_AUTO_TEST_SUITE_END()

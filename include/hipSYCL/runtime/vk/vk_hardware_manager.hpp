@@ -13,6 +13,8 @@
 
 #include "../hardware.hpp"
 #include "hipSYCL/runtime/vk/vk_native_objects.hpp"
+#include <memory>
+#include <mutex>
 #include <vulkan/vulkan_raii.hpp>
 
 namespace hipsycl {
@@ -92,7 +94,12 @@ public:
   const vk::raii::PhysicalDevice &get_physical_device() const {
     return _physical_device;
   }
-  vk::raii::Queue &get_queue() { return _queue; }
+  // Submits to the device queue. All vk_queue objects share the same device
+  // queue, and Vulkan requires submissions to be externally synchronized.
+  void submit(const vk::SubmitInfo &submit_info) {
+    std::lock_guard<std::mutex> lock{*_queue_mutex};
+    _queue.submit(submit_info, nullptr);
+  }
   uint32_t get_queue_index() const { return _queue_index; }
   uint32_t get_max_push_constant_size() const {
     return _limits.maxPushConstantsSize;
@@ -121,6 +128,8 @@ private:
   vk::raii::Device _device = nullptr;
   uint32_t _queue_index = UINT32_MAX;
   vk::raii::Queue _queue = nullptr;
+  // Not a direct member, since objects of this class must be movable
+  std::unique_ptr<std::mutex> _queue_mutex = std::make_unique<std::mutex>();
   vk::PhysicalDeviceProperties _properties{};
   vk::PhysicalDeviceLimits _limits{};
   uint32_t _timestamp_valid_bits{};

@@ -326,6 +326,12 @@ public:
     // TODO: We might want to allow JIT compilation in parallel at some point
     std::lock_guard<std::mutex> lock{_mutex};
 
+    // Another thread might have constructed the code object while we were waiting
+    // for the lock. It must not be replaced, since that thread might already
+    // be using it.
+    if(auto* code_object = get_code_object_impl(id_of_code_object))
+      return code_object;
+
     if(!persistent_cache_lookup(id_of_binary, compiled_binary)){
       if(!jit_compile(compiled_binary))
         return nullptr;

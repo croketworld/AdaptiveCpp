@@ -5,8 +5,8 @@
 ## Operating system support
 
 Operating system support currently strongly focuses on Linux.
-On Mac, the CPU backend and the experimental [Metal backend](install-metal.md) are supported. For the generic JIT compilation flow, we recommend [linking AdaptiveCpp into LLVM using a 2-stage build](#building-an-llvm-toolchain-with-adaptivecpp-linked-in-experimental-but-also-for-windows).
-Windows support with CPU and CUDA backends is expected to work when [linking AdaptiveCpp into LLVM](#building-an-llvm-toolchain-with-adaptivecpp-linked-in-experimental-but-also-for-windows).
+On Mac, the CPU backend and the experimental [Metal backend](install-metal.md) are supported. For the generic JIT compilation flow, we recommend [linking AdaptiveCpp into LLVM using a 2-stage build](#building-an-llvm-toolchain-with-adaptivecpp-linked-in-necessary-for-windows).
+Windows is supported when [linking AdaptiveCpp into LLVM](#building-an-llvm-toolchain-with-adaptivecpp-linked-in-necessary-for-windows). The CPU backend is tested in CI on Windows Server 2022 with LLVM 19 and 20, including the SYCL, PCUDA and compiler tests. The [Vulkan backend](install-vulkan.md) is tested there using a software implementation of Vulkan. The CUDA backend is built in CI, but not tested on NVIDIA hardware.
 For Windows, you may also [download](https://nightly.link/AdaptiveCpp/AdaptiveCpp/workflows/windows-acppllvm/develop/AdaptiveCpp-LLVM20-Win.zip) nightly binaries for AdaptiveCpp from the `develop` branch.
 The project can also be cross compiled for Android for use on the CPU OMP backend and experimental [Vulkan backend](install-vulkan.md).
 
@@ -244,7 +244,7 @@ To enable support for the generic JIT compiler, you may want to refer to the [2-
 
 ## Installation from source (Windows)
 
-Windows, via `omp.accelerated` and `generic` compilation flows, is only supported when [building AdaptiveCpp as part of LLVM](#building-an-llvm-toolchain-with-adaptivecpp-linked-in-experimental-but-also-for-windows) (see above). Supported backends and devices on Windows include OpenMP (host CPU), CUDA (NVIDIA GPUs), HIP (AMD GPUs) and OpenCL (Intel GPUs).
+Windows, via `omp.accelerated` and `generic` compilation flows, is only supported when [building AdaptiveCpp as part of LLVM](#building-an-llvm-toolchain-with-adaptivecpp-linked-in-necessary-for-windows) (see above). Supported backends and devices on Windows include OpenMP (host CPU), CUDA (NVIDIA GPUs), HIP (AMD GPUs) and OpenCL (Intel GPUs).
 
 ## Installation from source (Android)
 

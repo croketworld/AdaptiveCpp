@@ -14,6 +14,8 @@
 #include "hipSYCL/runtime/error.hpp"
 #include <cassert>
 #include <cmath>
+#include <memory>
+#include <utility>
 #include <vulkan/vulkan_raii.hpp>
 
 namespace hipsycl {
@@ -21,10 +23,20 @@ namespace rt {
 
 class vk_hardware_context;
 
+// The time domain of Vulkan calibrated timestamps that corresponds to
+// profiler_clock, i.e. to std::chrono::steady_clock.
+#ifdef _WIN32
+inline constexpr vk::TimeDomainEXT vk_host_time_domain =
+    vk::TimeDomainEXT::eQueryPerformanceCounter;
+#else
+inline constexpr vk::TimeDomainEXT vk_host_time_domain =
+    vk::TimeDomainEXT::eClockMonotonic;
+#endif
+
 // Helper function for vkGetCalibratedTimestampsKHR() with the timestamps
 // needed for profiling
 struct calibrated_timestamps {
-  uint64_t clock_monotonic;
+  uint64_t host; // In nanoseconds, comparable to profiler_clock
   uint64_t device;
 };
 calibrated_timestamps vk_get_calibrated_timestamps(const vk::raii::Device &,
@@ -95,24 +107,6 @@ inline int64_t vk_device_to_host_time(uint64_t host_ref_ns,
          std::llround(static_cast<double>(signed_delta) * ns_per_tick);
 }
 
-// Synchronous timestamp used for submission metric
-class vk_sync_timestamp : public instrumentations::submission_timestamp {
-public:
-  vk_sync_timestamp(const vk::raii::Device &dev, bool use_khr) {
-    // Use VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR value which is already in the
-    // unit of nanoseconds
-    uint64_t now = vk_get_calibrated_timestamps(dev, use_khr).clock_monotonic;
-    _time = profiler_clock::time_point{profiler_clock::duration{now}};
-  }
-
-  profiler_clock::time_point get_time_point() const override { return _time; }
-
-  void wait() const override {}
-
-private:
-  profiler_clock::time_point _time;
-};
-
 // Asynchronous timestamp used for command start/finish metric
 // This needs to support device (via vkCommandBuffer) or
 // host (via host_worker thread)  async execution.
@@ -121,12 +115,13 @@ public:
   // `ref_timestamps` is a calibrated (host, device) timestamp pair. Start and
   // finish timestamps of the same operation should share the same pair, so
   // that calibration jitter cannot make the measured duration negative.
-  vk_async_timestamp(const vk::raii::Device &dev, vk::Semaphore sem,
-                     bool use_khr, calibrated_timestamps ref_timestamps,
+  vk_async_timestamp(const vk::raii::Device &dev,
+                     std::shared_ptr<vk::raii::Semaphore> sem,
+                     calibrated_timestamps ref_timestamps,
                      double ns_per_tick, uint32_t valid_bits)
-      : _dev(dev), _use_khr(use_khr), _query_pool(nullptr),
+      : _dev(dev), _query_pool(nullptr),
         _ref_timestamps(ref_timestamps), _ns_per_tick(ns_per_tick),
-        _valid_bits(valid_bits), _sem(sem), _sem_wait_val(0),
+        _valid_bits(valid_bits), _sem(std::move(sem)), _sem_wait_val(0),
         _host_timestamp(0) {
 
     // Create a single element query pool owned by this instrumentation object
@@ -142,8 +137,7 @@ public:
 
   // Called as part of asynchronous host execution.
   void take_host_timestamp() {
-    _host_timestamp =
-        vk_get_calibrated_timestamps(_dev, _use_khr).clock_monotonic;
+    _host_timestamp = profiler_clock::ns_ticks(profiler_clock::now());
   }
 
   profiler_clock::time_point get_time_point() const override {
@@ -160,17 +154,18 @@ public:
     const uint64_t device_time = vk_get_query_pool_result(_query_pool);
 
     const int64_t host_time = vk_device_to_host_time(
-        _ref_timestamps.clock_monotonic, _ref_timestamps.device, device_time,
+        _ref_timestamps.host, _ref_timestamps.device, device_time,
         _ns_per_tick, _valid_bits);
     return profiler_clock::time_point{profiler_clock::duration{host_time}};
   }
 
   void wait() const override {
-    HIPSYCL_DEBUG_INFO << "vk_async_timestamp: semaphore " << _sem
+    HIPSYCL_DEBUG_INFO << "vk_async_timestamp: semaphore " << **_sem
                        << " wait on " << _sem_wait_val << std::endl;
 
     // Wait on completion of semaphore indicating async work has completed
-    vk::SemaphoreWaitInfo wait_info({}, 1, &_sem, &_sem_wait_val);
+    vk::Semaphore semaphore = **_sem;
+    vk::SemaphoreWaitInfo wait_info({}, 1, &semaphore, &_sem_wait_val);
     vk::Result wait_ret_code;
     do {
       wait_ret_code = _dev.waitSemaphores(wait_info, UINT64_MAX);
@@ -186,14 +181,13 @@ public:
 private:
   // Members below used for device execution
   const vk::raii::Device &_dev;
-  bool _use_khr;
   vk::raii::QueryPool _query_pool;
   calibrated_timestamps _ref_timestamps;
   double _ns_per_tick;
   uint32_t _valid_bits;
 
   // Members used to implement wait() method
-  vk::Semaphore _sem;
+  std::shared_ptr<vk::raii::Semaphore> _sem;
   uint64_t _sem_wait_val;
 
   // Members below used for host execution

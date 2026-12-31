@@ -53,6 +53,19 @@ ACPP_COMMON_EXPORT std::string filename(const std::string& path);
 /// Writes data atomically to filename
 ACPP_COMMON_EXPORT bool atomic_write(const std::string& filename, const std::string& data);
 
+/// Reads the entire content of a file, returns true if successful.
+ACPP_COMMON_EXPORT bool read_file(const std::string& filename, std::string& out);
+
+#ifdef _WIN32
+// Paths are represented as UTF-8 strings throughout AdaptiveCpp, which is also
+// what LLVM expects. These functions convert from and to the native encoding.
+
+/// Accepts UTF-8 as well as strings in the active code page, such as values
+/// from std::getenv().
+ACPP_COMMON_EXPORT std::wstring to_native_path(const std::string& path);
+ACPP_COMMON_EXPORT std::string from_native_path(const std::wstring& path);
+#endif
+
 /// Removes a file, returns true if successful.
 ACPP_COMMON_EXPORT bool remove(const std::string &filename);
 

@@ -169,7 +169,7 @@ size_t vk_kernel_object::get_push_constants_size() const {
   }
 
   // VK requirement that push constants be 4-byte aligned
-  max_size += max_size % 4;
+  max_size = (max_size + 3) / 4 * 4;
   return max_size;
 }
 
@@ -248,7 +248,8 @@ bool vk_kernel_uniform_descriptors::is_available(bool stall) {
 
   // Query semaphore to see if previous execution has completed. Do a blocking
   // wait here if requested
-  vk::SemaphoreWaitInfo wait_info({}, 1, &_semaphore, &_completion_val);
+  vk::Semaphore semaphore = **_semaphore;
+  vk::SemaphoreWaitInfo wait_info({}, 1, &semaphore, &_completion_val);
   vk::Result wait_ret_code =
       _kern_obj->get_exe_obj()->get_hw_ctx()->get_device().waitSemaphores(
           wait_info, stall ? UINT64_MAX : 0);
@@ -746,7 +747,7 @@ void vk_executable_object::add_kernel_handle(const std::string &kernel) {
   }
   std::string &name = *it;
 
-  _kernel_handles.insert({name, vk_kernel_object(name, this)});
+  _kernel_handles.try_emplace(name, name, this);
 }
 
 void vk_executable_object::add_kernel_arg(const std::string &kernel,

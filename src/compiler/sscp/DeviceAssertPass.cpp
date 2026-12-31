@@ -15,7 +15,9 @@
 #include <llvm/IR/Function.h>
 #include <llvm/IR/InstrTypes.h>
 #include <llvm/IR/Instructions.h>
+#include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Module.h>
+#include <llvm/Support/ConvertUTF.h>
 
 
 namespace hipsycl {
@@ -95,6 +97,60 @@ void replaceAssertFunction(llvm::Module &M, llvm::StringRef FunctionName,
   }
 }
 
+llvm::Constant* createString(llvm::Module& M, llvm::StringRef Content) {
+  auto* Initializer = llvm::ConstantDataArray::getString(M.getContext(), Content);
+  auto *GV = new llvm::GlobalVariable(M, Initializer->getType(), true,
+                                      llvm::GlobalValue::PrivateLinkage, Initializer,
+                                      "__acpp_assert_string");
+  return llvm::ConstantExpr::getPointerCast(GV, getCharPtrType(&M));
+}
+
+// Converts a constant UTF-16 string, or returns "unknown" if this is not possible
+std::string convertWideString(llvm::Value* V) {
+  auto* GV = llvm::dyn_cast<llvm::GlobalVariable>(V->stripPointerCasts());
+  if(!GV || !GV->hasInitializer())
+    return "unknown";
+  auto* Data = llvm::dyn_cast<llvm::ConstantDataSequential>(GV->getInitializer());
+  if(!Data || !Data->getElementType()->isIntegerTy(16))
+    return "unknown";
+
+  llvm::SmallVector<llvm::UTF16> WideString;
+  for(unsigned I = 0; I < Data->getNumElements(); ++I) {
+    auto Char = static_cast<llvm::UTF16>(Data->getElementAsInteger(I));
+    if(Char == 0)
+      break;
+    WideString.push_back(Char);
+  }
+  std::string Result;
+  if(!llvm::convertUTF16ToUTF8String(WideString, Result))
+    return "unknown";
+  return Result;
+}
+
+// Handles assert() of the Microsoft C runtime:
+// void _wassert(const wchar_t* assertion, const wchar_t* file, unsigned line);
+void replaceWideAssertFunction(llvm::Module &M, llvm::StringRef FunctionName) {
+  auto* F = M.getFunction(FunctionName);
+  if(!F || !F->isDeclaration() || F->arg_size() != 3)
+    return;
+
+  llvm::SmallVector<llvm::CallInst*> Calls;
+  for(auto* U : F->users()) {
+    auto* CI = llvm::dyn_cast<llvm::CallInst>(U);
+    if(CI && CI->getCalledOperand() == F)
+      Calls.push_back(CI);
+  }
+
+  for(auto* CI : Calls) {
+    llvm::Value *Args[] = {createString(M, convertWideString(CI->getArgOperand(0))),
+                           createString(M, convertWideString(CI->getArgOperand(1))),
+                           CI->getArgOperand(2), createString(M, "unknown")};
+    llvm::IRBuilder<> Builder{CI};
+    Builder.CreateCall(getAssertFailBuiltin(M), Args);
+    CI->eraseFromParent();
+  }
+}
+
 } // namespace
 
 llvm::PreservedAnalyses DeviceAssertPass::run(llvm::Module &M,
@@ -104,6 +160,7 @@ llvm::PreservedAnalyses DeviceAssertPass::run(llvm::Module &M,
   static const char* OriginalGlibcxxAssertFail = "_ZSt21__glibcxx_assert_failPKciS0_S0_";
   replaceAssertFunction(M, OriginalAssertFail, getAssertFailBuiltin(M));
   replaceAssertFunction(M, OriginalGlibcxxAssertFail, getGlibcxxAssertFailBuiltin(M));
+  replaceWideAssertFunction(M, "_wassert");
 
   return llvm::PreservedAnalyses::none();
 }

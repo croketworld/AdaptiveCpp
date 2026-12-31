@@ -141,7 +141,8 @@ add_sycl_to_target(TARGET sycl_tests)
 add_executable(rt_tests 
   runtime/runtime_test_suite.cpp 
   runtime/dag_builder.cpp
-  runtime/data.cpp)
+  runtime/data.cpp
+  runtime/filesystem.cpp)
 
 find_package(Vulkan QUIET)
 find_path(ACPP_TEST_VULKAN_INCLUDE_DIR vulkan/vulkan_raii.hpp
